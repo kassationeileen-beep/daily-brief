@@ -107,6 +107,16 @@ US_STOCKS = {
     "GDS": "萬國數據",
 }
 
+# 日股：伯克希尔日本持仓（五大商社 + 东京海上），代码为东京证券交易所代码
+JP_STOCKS = {
+    "8058": "三菱商事",
+    "8031": "三井物產",
+    "8001": "伊藤忠商事",
+    "8053": "住友商事",
+    "8002": "丸紅",
+    "8766": "東京海上控股",
+}
+
 # 按公司名称搜索，不依赖股票代码或上市状态。
 GLOBAL_COMPANIES = {
     "SAMSUNG": "三星電子",
@@ -345,6 +355,41 @@ def fetch_us_news(ticker: str, name: str, max_items: int = 10) -> list[dict]:
 
 
 # ─────────────────────────────────────────────
+# 日股新闻（Futu AI → Yahoo Finance RSS）
+# ─────────────────────────────────────────────
+
+def fetch_jp_news(code: str, name: str, max_items: int = 10) -> list[dict]:
+    """
+    日股新闻：Futu AI API 主（用中文名搜索，如"三菱商事"）→ Yahoo RSS 备（8058.T）
+    """
+    # 主：Futu AI（日股在 Futu 用中文公司名搜索更稳，代码易与 A 股混淆）
+    news = fetch_futu_news(name, size=max_items, lang="zh-HK")
+    if len(news) >= 3:
+        return news
+
+    logger.debug(f"[JP/{code}] Futu 不足3条（{len(news)}），降级 Yahoo RSS")
+
+    # 备：Yahoo Finance RSS（英文，refiner 会翻译）
+    import feedparser
+    ticker = f"{code.zfill(4)}.T"
+    url = f"https://feeds.finance.yahoo.com/rss/2.0/headline?s={ticker}&region=JP&lang=en-US"
+    try:
+        feed = feedparser.parse(url)
+        news_yahoo = []
+        for entry in feed.entries[:max_items]:
+            news_yahoo.append({
+                "title": entry.get("title", ""),
+                "content": entry.get("summary", ""),
+                "time": entry.get("published", ""),
+                "lang": "en",
+            })
+        return news_yahoo
+    except Exception as e:
+        logger.warning(f"[日股新闻/{code}/{name}] {e}")
+        return []
+
+
+# ─────────────────────────────────────────────
 # 港股回购公告（hkexnews.hk）
 # ─────────────────────────────────────────────
 
@@ -429,9 +474,10 @@ def fetch_all_stock_news(request_interval: float = 1.5) -> dict:
       "hk":  {"0700": {"name": "騰訊", "news": [...]}},
       "a":   {"600519": {"name": "貴州茅台", "news": [...]}},
       "us":  {"AAPL": {"name": "蘋果", "news": [...]}},
+      "jp":  {"8058": {"name": "三菱商事", "news": [...]}},
     }
     """
-    result = {"hk": {}, "a": {}, "us": {}, "global": {}}
+    result = {"hk": {}, "a": {}, "us": {}, "jp": {}, "global": {}}
 
     logger.info(f"抓取港股新闻（{len(HK_STOCKS)} 只）...")
     for code, name in HK_STOCKS.items():
@@ -458,6 +504,14 @@ def fetch_all_stock_news(request_interval: float = 1.5) -> dict:
         news = _dedupe_news_items(news)
         result["us"][ticker] = {"name": name, "news": news}
         logger.debug(f"  {ticker} {name}: {len(news)} 条")
+        time.sleep(0.5)
+
+    logger.info(f"抓取日股新闻（{len(JP_STOCKS)} 只）...")
+    for code, name in JP_STOCKS.items():
+        news = fetch_jp_news(code, name)
+        news = _dedupe_news_items(news)
+        result["jp"][code] = {"name": name, "news": news}
+        logger.debug(f"  {code} {name}: {len(news)} 条")
         time.sleep(0.5)
 
     for key, name in GLOBAL_COMPANIES.items():

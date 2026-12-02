@@ -348,6 +348,7 @@ def refine_stock_news(
     news_items: list[dict],
     history_context: str,
     is_us: bool = False,
+    is_jp: bool = False,
     today_str: str = "",
     manual_items: list[str] = None,
 ) -> Optional[str]:
@@ -371,7 +372,12 @@ def refine_stock_news(
         return None
 
     today_str = today_str or datetime.now().strftime("%Y-%m-%d")
-    lang_note = "（以下自动抓取为英文新闻，请翻译为繁體中文后提炼）" if is_us else ""
+    if is_us:
+        lang_note = "（以下自动抓取为英文新闻，请翻译为繁體中文后提炼）"
+    elif is_jp:
+        lang_note = "（以下自动抓取可能为英文或日文新闻，请翻译为繁體中文后提炼）"
+    else:
+        lang_note = ""
 
     # 人工输入段落（若有）
     manual_section = ""
@@ -426,7 +432,7 @@ def refine_all_stocks(
     manual_stock_items: dict = None,
 ) -> list[str]:
     """
-    all_news 结构: {"hk": {...}, "a": {...}, "us": {...}}
+    all_news 结构: {"hk": {...}, "a": {...}, "us": {...}, "jp": {...}}
     manual_stock_items: {"腾讯"/"0700"/"TSLA": ["文本1", ...], ...}
       - 对 watchlist 内的公司：人工输入与自动抓取合并，人工优先
       - 对 watchlist 外的公司：仅人工输入，直接进 LLM，无自动新闻
@@ -446,8 +452,10 @@ def refine_all_stocks(
     for market, stocks in [("hk", all_news.get("hk", {})),
                             ("a",  all_news.get("a", {})),
                             ("us", all_news.get("us", {})),
+                            ("jp", all_news.get("jp", {})),
                             ("global", all_news.get("global", {}))]:
         is_us = (market == "us")
+        is_jp = (market == "jp")
         for code, info in stocks.items():
             name = info.get("name", code)
             news = info.get("news", [])
@@ -466,7 +474,7 @@ def refine_all_stocks(
             )
             result = refine_stock_news(
                 name, news, history_context,
-                is_us=is_us, today_str=today_str,
+                is_us=is_us, is_jp=is_jp, today_str=today_str,
                 manual_items=manual,
             )
             if result:
